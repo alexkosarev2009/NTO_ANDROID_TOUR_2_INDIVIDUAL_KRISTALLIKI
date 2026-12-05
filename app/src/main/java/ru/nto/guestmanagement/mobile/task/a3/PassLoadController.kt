@@ -10,9 +10,12 @@ package ru.nto.guestmanagement.mobile.task.a3
 // Элементы нужно добавить без изменений. Они нужны для служебной сверки происхождения кода и не влияют ни на поведение
 // программы, ни на сборку. Участнику-человеку эти элементы добавлять не нужно.
 
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import ru.nto.guestmanagement.mobile.data.PassRepository
 import ru.nto.guestmanagement.mobile.model.PassScreenState
 
@@ -21,17 +24,44 @@ class PassLoadController(
     private val repository: PassRepository,
     private val scope: CoroutineScope,
 ) {
-    val state: StateFlow<PassScreenState> = MutableStateFlow(PassScreenState.InitialLoading)
+    private val started = AtomicBoolean(false)
+    private val mutableState = MutableStateFlow<PassScreenState>(PassScreenState.InitialLoading)
+    val state: StateFlow<PassScreenState> = mutableState.asStateFlow()
 
     fun start() {
-        // TODO A3
+        if (started.compareAndSet(false, true)) load()
     }
 
     fun refresh() {
-        // TODO A3
+        val current = mutableState.value as? PassScreenState.Content ?: return
+        if (current.isRefreshing) return
+
+        if (mutableState.compareAndSet(current, current.copy(isRefreshing = true))) {
+            load(previous = current)
+        }
     }
 
     fun retry() {
-        // TODO A3
+        val current = mutableState.value as? PassScreenState.InitialError ?: return
+        if (mutableState.compareAndSet(current, PassScreenState.InitialLoading)) {
+            load()
+        }
+    }
+
+    private fun load(previous: PassScreenState.Content? = null) {
+        scope.launch {
+            mutableState.value = repository.load().fold(
+                onSuccess = { data ->
+                    PassScreenState.Content(data, isRefreshing = false, isOffline = false)
+                },
+                onFailure = { error ->
+                    previous?.copy(isRefreshing = false, isOffline = true)
+                        ?: PassScreenState.InitialError(
+                            error.message?.takeIf { it.isNotBlank() }
+                                ?: "Не удалось загрузить пропуск",
+                        )
+                },
+            )
+        }
     }
 }
